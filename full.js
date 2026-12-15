@@ -40,7 +40,7 @@ function fullInstallDash(P) {
   const ds = {}; const memo = new Map(); let cmemo = new Map();
   let params = {}; let started = false; let pending = false;
   const DATASETS = ['accounts', 'campaigns', 'daily', 'mtd', 'ads', 'hourly', 'age', 'country', 'st_campaigns', 'st_adgroups', 'st_ads', 'videos', 'identities',
-    'organic', 'posts_e', 'posts_b', 'posts_s', 'yt_daily', 'yt_channels', 'yt_videos', 'fb_daily', 'fb_posts', 'tt_comments', 'targets', 'actionlog', 'comments', 'mkt_calendar'];
+    'organic', 'posts_e', 'posts_b', 'posts_s', 'yt_daily', 'yt_channels', 'yt_videos', 'yt_posts', 'fb_daily', 'fb_posts', 'fb_posts_all', 'tt_comments', 'targets', 'actionlog', 'comments', 'mkt_calendar'];
   const keyOf = (id, p) => {
     if (['campaigns', 'ads', 'age', 'country'].includes(id)) return id + '__' + p.start + '__' + p.end;
     if (id === 'mtd') return 'mtd__' + p.month_start + '__' + p.end;

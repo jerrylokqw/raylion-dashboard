@@ -102,6 +102,8 @@ def calls(today):
     add(slow, "yt_channels", WS, "get_data", windsor("youtube", ["account_name", "subscriber_count", "video_count", "view_count"], "last_7d"))
     add(slow, "yt_videos", WS, "get_data", windsor("youtube", ["account_name", "video", "video_title", "published_at", "video_view_count", "video_like_count", "video_comment_count", "videourl"], "last_29dT"))
     add(slow, "fb_daily", WS, "get_data", windsor("facebook_organic", ["date", "account_name", "page_follows", "page_daily_follows", "page_impressions", "page_post_engagements", "page_video_views", "page_views_total"], "last_29dT"))
+    add(slow, "yt_posts", WS, "get_data", windsor("youtube", ["account_name", "video", "video_title", "published_at"], frm="2026-11-01", to=T))
+    add(slow, "fb_posts_all", WS, "get_data", windsor("facebook_organic", ["account_name", "post_id", "post_created_time"], frm="2026-11-01", to=T))
     add(slow, "fb_posts", WS, "get_data", windsor("facebook_organic", ["account_name", "post_id", "post_created_time", "post_message_oneline", "post_impressions", "post_engagements", "permalink_url"], "last_29dT"))
     return fast, slow
 

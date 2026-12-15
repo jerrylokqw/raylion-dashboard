@@ -164,13 +164,45 @@ def encrypt(obj, password):
     return {'s': b64(salt), 'i': b64(iv), 'c': b64(ct)}
 
 
+CACHE = os.path.join(ROOT, 'state', 'raw_cache.enc')
+RAW_FILES = ['ads.csv', 'organic.csv', 'videos.json', 'comments.json', 'meta.json']
+
+
+def _key(pw, salt):
+    return PBKDF2HMAC(algorithm=hashes.SHA256(), length=32, salt=salt, iterations=ITER).derive(pw.encode('utf-8'))
+
+
+def restore_cache(pw):
+    """Fill in any raw/ file that this run did not fetch from the encrypted cache of the last run."""
+    if not os.path.exists(CACHE): return []
+    blob = json.load(open(CACHE, encoding='utf-8'))
+    files = json.loads(AESGCM(_key(pw, base64.b64decode(blob['s']))).decrypt(base64.b64decode(blob['i']), base64.b64decode(blob['c']), None))
+    os.makedirs(RAW, exist_ok=True); restored = []
+    for name, text in files.items():
+        p = os.path.join(RAW, name)
+        if not os.path.exists(p):
+            open(p, 'w', encoding='utf-8').write(text); restored.append(name)
+    return restored
+
+
+def save_cache(pw):
+    files = {n: open(os.path.join(RAW, n), encoding='utf-8').read() for n in RAW_FILES if os.path.exists(os.path.join(RAW, n))}
+    salt, iv = os.urandom(16), os.urandom(12)
+    ct = AESGCM(_key(pw, salt)).encrypt(iv, json.dumps(files, ensure_ascii=False).encode('utf-8'), None)
+    b64 = lambda x: base64.b64encode(x).decode()
+    json.dump({'s': b64(salt), 'i': b64(iv), 'c': b64(ct)}, open(CACHE, 'w', encoding='utf-8'))
+
+
 def main():
     pws = {'internal': os.environ.get('DASH_PW_INTERNAL'), 'Eshine': os.environ.get('DASH_PW_ESHINE'),
            'BMAG': os.environ.get('DASH_PW_BMAG'), 'Shinepets': os.environ.get('DASH_PW_SHINEPETS')}
     missing = [k for k, v in pws.items() if not v]
     if missing: sys.exit('missing passwords: ' + ', '.join(missing))
     if len(set(pws.values())) != len(pws): sys.exit('passwords must all be different')
+    restored = restore_cache(pws['internal'])
+    if restored: print('reused from last run:', ', '.join(restored))
     data = collect()
+    save_cache(pws['internal'])
     vaults = [encrypt(view_for(data), pws['internal'])] + [encrypt(view_for(data, b), pws[b]) for b in BRANDS]
     tpl = open(os.path.join(ROOT, 'template.html'), encoding='utf-8').read()
     html = tpl.replace('/*__VAULTS__*/[]', json.dumps(vaults)).replace('__ITER__', str(ITER)).replace('__GEN__', data['gen'])

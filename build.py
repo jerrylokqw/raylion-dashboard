@@ -19,7 +19,8 @@ so posting progress survives TikTok's 60-day data window.
 
 Usage: python3 build.py            (writes docs/index.html)
 """
-import base64, csv, datetime as dt, json, os, re, sys
+import base64, csv, datetime as dt, gzip, io, json, os, re, sys
+import snap
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 from cryptography.hazmat.primitives import hashes
@@ -241,6 +242,197 @@ def save_cache(pw):
     b64 = lambda x: base64.b64encode(x).decode()
     json.dump({'s': b64(salt), 'i': b64(iv), 'c': b64(ct)}, open(CACHE, 'w', encoding='utf-8'))
 
+SNAP_CACHE = os.path.join(ROOT, 'state', 'snap_cache.enc')
+DASH = os.path.join(ROOT, 'dash')
+
+
+def _open_blob(path, pw):
+    blob = json.load(open(path, encoding='utf-8'))
+    raw = AESGCM(_key(pw, base64.b64decode(blob['s']))).decrypt(base64.b64decode(blob['i']), base64.b64decode(blob['c']), None)
+    return json.loads(gzip.decompress(raw) if blob.get('z') else raw)
+
+
+def _seal(obj, pw):
+    salt, iv = os.urandom(16), os.urandom(12)
+    data = gzip.compress(json.dumps(obj, ensure_ascii=False, separators=(',', ':')).encode('utf-8'), 9)
+    ct = AESGCM(_key(pw, salt)).encrypt(iv, data, None)
+    b64 = lambda x: base64.b64encode(x).decode()
+    return {'s': b64(salt), 'i': b64(iv), 'c': b64(ct), 'z': 1}
+
+
+def load_answers(pw, today):
+    """This run's answers (raw/mcp) over the cached ones; keeps only what today's page can use."""
+    answers = {}
+    if os.path.exists(SNAP_CACHE):
+        try: answers = _open_blob(SNAP_CACHE, pw)
+        except Exception: print('snapshot cache could not be opened with this password; starting fresh')
+    fresh = []
+    if os.path.isdir(snap.MCP):
+        for f in sorted(os.listdir(snap.MCP)):
+            if not f.endswith('.json'): continue
+            name = f[:-5]
+            try: a = json.load(open(os.path.join(snap.MCP, f), encoding='utf-8'))
+            except Exception as e: print('skipping unreadable', f, e); continue
+            bad = snap.ok(name, a)
+            if bad: print('skipping', name, '-', bad); continue
+            answers[name] = a; fresh.append(name)
+    for name in sorted([k for k in answers if re.search(r'\.p\d+$', k)], key=lambda k: int(k.rsplit('.p', 1)[1])):
+        base = name.rsplit('.p', 1)[0]  # later pages of a TikTok report go onto page 1
+        if base in answers and name in fresh:
+            answers[base]['data']['list'] = answers[base]['data']['list'] + answers[name]['data']['list']
+        answers.pop(name)
+    fast, slow = snap.calls(today)
+    keep = {c['name'] for c in fast + slow}
+    answers = {k: v for k, v in answers.items() if k in keep}
+    os.makedirs(os.path.dirname(SNAP_CACHE), exist_ok=True)
+    json.dump(_seal(answers, pw), open(SNAP_CACHE, 'w', encoding='utf-8'))
+    json.dump({'slow': sorted(k for k in answers if k.split('.')[0] in {c['name'].split('.')[0] for c in slow})},
+              open(os.path.join(ROOT, 'state', 'snap_index.json'), 'w', encoding='utf-8'))
+    missing = sorted(keep - set(answers))
+    print('snapshot: %d answers (%d new this run)%s' % (len(answers), len(fresh), ('; missing: ' + ', '.join(missing)) if missing else ''))
+    return answers
+
+
+def _rows(a):
+    if not a: return []
+    if 'status' in a: return a.get('data') or []
+    return ((a.get('data') or {}).get('list')) or []
+
+
+def derive_legacy(answers):
+    """Write the client page's raw files from the same answers, where this run has none."""
+    os.makedirs(RAW, exist_ok=True)
+    made = []
+    def want(n): return not os.path.exists(os.path.join(RAW, n))
+    if want('ads.csv') and 'daily' in answers:
+        start = (dt.datetime.now(BJ).date() - dt.timedelta(days=13)).isoformat()
+        with open(os.path.join(RAW, 'ads.csv'), 'w', newline='', encoding='utf-8') as f:
+            w = csv.writer(f); w.writerow(['date', 'campaign_id', 'campaign_name', 'spend', 'impressions', 'clicks', 'plays', 'follows', 'profile_visits'])
+            for r in _rows(answers['daily']):
+                m, d = r.get('metrics') or {}, r.get('dimensions') or {}
+                day = str(d.get('stat_time_day') or '')[:10]
+                if day < start or not ((num(m.get('impressions')) or 0) > 0 or (num(m.get('spend')) or 0) > 0): continue
+                w.writerow([day, d.get('campaign_id'), m.get('campaign_name'), m.get('spend'), m.get('impressions'), m.get('clicks'),
+                            m.get('video_play_actions'), m.get('follows'), m.get('profile_visits', 0)])
+        made.append('ads.csv')
+    if want('meta.json') and 'accounts' in answers:
+        bal = [num(x.get('balance')) for x in _rows(answers['accounts']) if str(x.get('advertiser_id')) == snap.MAIN]
+        json.dump({'balance': bal[0] if bal else None}, open(os.path.join(RAW, 'meta.json'), 'w')); made.append('meta.json')
+    if want('organic.csv') and 'organic' in answers:
+        with open(os.path.join(RAW, 'organic.csv'), 'w', newline='', encoding='utf-8') as f:
+            w = csv.writer(f); w.writerow(['date', 'username', 'followers', 'views', 'profile_views', 'likes', 'comments', 'shares'])
+            for r in _rows(answers['organic']):
+                fo = r.get('daily_total_followers_count')
+                w.writerow([str(r.get('date') or '')[:10], r.get('username'), fo if fo else '', r.get('video_views'), r.get('profile_views'), r.get('likes'), r.get('comments'), r.get('shares')])
+        made.append('organic.csv')
+    if want('videos.json') and 'videos' in answers:
+        vs = [[str(r.get('video_id')), r.get('username'), r.get('video_create_datetime'), r.get('video_views_count'), r.get('video_likes'), r.get('video_comments'),
+               r.get('video_shares'), r.get('video_new_followers'), (r.get('video_caption') or '')[:120]] for r in _rows(answers['videos']) if r.get('video_id')]
+        json.dump(vs, open(os.path.join(RAW, 'videos.json'), 'w', encoding='utf-8'), ensure_ascii=False); made.append('videos.json')
+    if want('comments.json') and 'tt_comments' in answers:
+        cs = []
+        for r in _rows(answers['tt_comments']):
+            t = r.get('comment_text') or ''
+            if not re.sub(r'[\W_]+', '', t) or r.get('comment_username') == r.get('username'): continue
+            cs.append([r.get('username'), str(r.get('comment_id')), str(r.get('comment_video_id') or ''), r.get('comment_username'), t])
+        json.dump(cs, open(os.path.join(RAW, 'comments.json'), 'w', encoding='utf-8'), ensure_ascii=False); made.append('comments.json')
+    if want('social.json') and any(k in answers for k in ('yt_daily', 'yt_channels', 'yt_videos', 'fb_daily', 'fb_posts')):
+        R = lambda k: _rows(answers.get(k))
+        soc = {
+            'yt_daily': [[r.get('date'), r.get('account_name'), r.get('views'), r.get('likes'), r.get('comments'), r.get('shares'), r.get('subscribers_gained_channel'), r.get('subscribers_lost_channel')] for r in R('yt_daily')],
+            'yt_channels': [[r.get('account_name'), r.get('subscriber_count'), r.get('video_count'), r.get('view_count')] for r in R('yt_channels')],
+            'yt_videos': [[r.get('account_name'), r.get('video'), (r.get('video_title') or '')[:120], r.get('published_at'), r.get('video_view_count'), r.get('video_like_count'), r.get('video_comment_count')] for r in R('yt_videos') if r.get('video')],
+            'fb_daily': [[r.get('date'), r.get('account_name'), r.get('page_follows'), r.get('page_daily_follows'), r.get('page_impressions'), r.get('page_post_engagements'), r.get('page_video_views')] for r in R('fb_daily')],
+            'fb_posts': [[r.get('account_name'), str(r.get('post_created_time') or '')[:19], (r.get('post_message_oneline') or '')[:120], r.get('post_impressions'), r.get('post_engagements'), r.get('permalink_url')] for r in R('fb_posts')],
+        }
+        json.dump(soc, open(os.path.join(RAW, 'social.json'), 'w', encoding='utf-8'), ensure_ascii=False); made.append('social.json')
+    return made
+
+
+TEXT_METRICS = {'campaign_name', 'objective_type', 'campaign_budget', 'currency', 'timezone', 'advertiser_id'}
+
+
+def _agg(ans, keys, start, end, keep_all=False):
+    """Add up a by-day TikTok report over [start, end], one row per keys; rates are worked out again from the sums."""
+    groups = {}
+    for r in _rows(ans):
+        dims, m = r.get('dimensions') or {}, r.get('metrics') or {}
+        day = str(dims.get('stat_time_day') or '')[:10]
+        k = tuple(str(dims.get(x)) for x in keys)
+        inside = start <= day <= end
+        if not inside and not keep_all: continue
+        g = groups.get(k)
+        if g is None:
+            g = groups[k] = {'dimensions': {x: dims.get(x) for x in keys}, 'm': {}, 'last': '', 'w': 0.0}
+        if day >= g['last']:
+            g['last'] = day
+            for x in TEXT_METRICS:
+                if x in m: g['m'][x] = m[x]
+        if not inside: continue
+        for x, v in m.items():
+            if x in TEXT_METRICS: continue
+            g['m'][x] = (g['m'].get(x) or 0) + (num(v) or 0)
+        g['w'] += (num(m.get('average_video_play')) or 0) * (num(m.get('video_play_actions')) or 0)
+    out = []
+    for g in groups.values():
+        m = g['m']
+        sp, imp, cl, pl = m.get('spend', 0), m.get('impressions', 0), m.get('clicks', 0), m.get('video_play_actions', 0)
+        if 'ctr' in m: m['ctr'] = round(cl / imp * 100, 2) if imp else 0
+        if 'cpc' in m: m['cpc'] = round(sp / cl, 2) if cl else 0
+        if 'cpm' in m: m['cpm'] = round(sp / imp * 1000, 2) if imp else 0
+        if 'average_video_play' in m: m['average_video_play'] = round(g['w'] / pl, 2) if pl else 0
+        for x, v in list(m.items()):
+            if isinstance(v, float) and x not in TEXT_METRICS: m[x] = round(v, 4)
+        out.append({'dimensions': g['dimensions'], 'metrics': m})
+    return {'code': 0, 'message': 'OK', 'data': {'list': out, 'page_info': {'page': 1, 'total_page': 1, 'total_number': len(out), 'page_size': len(out)}}}
+
+
+def page_answers(answers, today):
+    """The answers in the shape each dataset of the page asks for (keyed by its date range)."""
+    out = {k: v for k, v in answers.items() if k not in ('cday', 'age_day', 'country_day')}
+    d = snap.days(today)
+    if 'cday' in answers:
+        out['daily'] = answers['cday']
+        for s, e in d['presets']:
+            out['campaigns__%s__%s' % (s, e)] = _agg(answers['cday'], ['campaign_id'], s, e, keep_all=True)
+        for e in (d['T'], d['Y']):
+            out['mtd__%s__%s' % (e[:8] + '01', e)] = _agg(answers['cday'], ['campaign_id'], e[:8] + '01', e)
+    for src, name, keys in (('age_day', 'age', ['campaign_id', 'age', 'gender']), ('country_day', 'country', ['campaign_id', 'country_code'])):
+        if src in answers:
+            for s, e in d['presets']:
+                out['%s__%s__%s' % (name, s, e)] = _agg(answers[src], keys, s, e)
+    # each account's video list, from every post seen so far (state/posts.json) and this run's captions
+    sp = os.path.join(ROOT, 'state', 'posts.json')
+    posts = json.load(open(sp, encoding='utf-8')) if os.path.exists(sp) else {}
+    caps = {str(r.get('video_id')): r.get('video_caption') or '' for r in _rows(answers.get('videos'))}
+    for key, brand in (('posts_e', 'Eshine'), ('posts_b', 'BMAG'), ('posts_s', 'Shinepets')):
+        vl = [{'item_id': vid, 'text': caps.get(vid, '')} for vid, p in sorted(posts.items(), key=lambda kv: kv[1].get('date') or '', reverse=True)
+              if p.get('brand') == brand and re.match(r'^\d+$', vid)]
+        out[key + '.1'] = {'code': 0, 'message': 'OK', 'data': {'video_list': vl, 'has_more': False}}
+    return out
+
+
+APP_ENC = os.path.join(ROOT, 'state', 'app.enc')
+APP_FILES = ['index.html', 'style.css', 'data.js', 'actions.js', 'draw.js', 'ui.js', 'targets.json', 'mkt_calendar.json']
+
+
+def app_files(pw):
+    """The Claude dashboard's own files. The repo is public, so they are kept encrypted in state/app.enc;
+    a plain copy in dash/ (git-ignored) wins when present and is sealed again."""
+    if all(os.path.exists(os.path.join(DASH, n)) for n in APP_FILES):
+        files = {n: open(os.path.join(DASH, n), encoding='utf-8').read() for n in APP_FILES}
+        json.dump(_seal(files, pw), open(APP_ENC, 'w', encoding='utf-8'))
+        return files
+    return _open_blob(APP_ENC, pw)
+
+
+def full_payload(answers, today, gen, pw):
+    files = app_files(pw)
+    rd = lambda n: files[n]
+    return {'mode': 'full', 'today': today, 'gen': gen, 'answers': page_answers(answers, today),
+            'stores': {'targets': json.loads(rd('targets.json')), 'mkt_calendar': json.loads(rd('mkt_calendar.json'))},
+            'app': {'html': rd('index.html'), 'css': rd('style.css'), 'js': [rd('data.js'), rd('actions.js'), rd('draw.js'), rd('ui.js')]}}
+
 
 def main():
     pws = {'internal': os.environ.get('DASH_PW_INTERNAL'), 'Eshine': os.environ.get('DASH_PW_ESHINE'),
@@ -248,12 +440,17 @@ def main():
     missing = [k for k, v in pws.items() if not v]
     if missing: sys.exit('missing passwords: ' + ', '.join(missing))
     if len(set(pws.values())) != len(pws): sys.exit('passwords must all be different')
+    today = dt.datetime.now(BJ).strftime('%Y-%m-%d')
+    answers = load_answers(pws['internal'], today)
+    made = derive_legacy(answers)
+    if made: print('client files from the snapshot:', ', '.join(made))
     restored = restore_cache(pws['internal'])
     if restored: print('reused from last run:', ', '.join(restored))
     data = collect()
     save_cache(pws['internal'])
-    vaults = [encrypt(view_for(data), pws['internal'])] + [encrypt(view_for(data, b), pws[b]) for b in BRANDS]
+    vaults = [_seal(full_payload(answers, today, data['gen'], pws['internal']), pws['internal'])] + [encrypt(view_for(data, b), pws[b]) for b in BRANDS]
     tpl = open(os.path.join(ROOT, 'template.html'), encoding='utf-8').read()
+    tpl = tpl.replace('/*__FULL__*/', open(os.path.join(ROOT, 'full.js'), encoding='utf-8').read())
     html = tpl.replace('/*__VAULTS__*/[]', json.dumps(vaults)).replace('__ITER__', str(ITER)).replace('__GEN__', data['gen'])
     os.makedirs(os.path.join(ROOT, 'docs'), exist_ok=True)
     open(os.path.join(ROOT, 'docs', 'index.html'), 'w', encoding='utf-8').write(html)

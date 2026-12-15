@@ -102,7 +102,8 @@ async function tryOpen(pw) {
   for (const v of VAULTS) {
     try {
       const key = await crypto.subtle.deriveKey({ name: 'PBKDF2', salt: b64(v.s), iterations: ITER, hash: 'SHA-256' }, base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
-      const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64(v.i) }, key, b64(v.c));
+      let plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64(v.i) }, key, b64(v.c));
+      if (v.z) plain = await new Response(new Blob([plain]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
       return JSON.parse(new TextDecoder().decode(plain));
     } catch (e) { /* wrong password for this vault */ }
   }
@@ -137,6 +138,7 @@ const PLAT = {
   ig: { l: 'Instagram', ico: '📸', g: 'linear-gradient(135deg,#4f2a8a,#a8326f 55%,#c1572e)' }
 };
 function start(data) {
+  if (data.mode === 'full') { startFull(data); return; }
   D = data; let plat = 'ads'; try { plat = localStorage.getItem('raylion-plat') || 'ads'; } catch (e) { /* ignore */ }
   S = { plat: PLAT[plat] ? plat : 'ads', range: '7', brand: '', tm: D.mode === 'internal' ? 'spend' : 'follows', om: 'followers', cv: 'text' };
   $('login').classList.add('hide'); $('app').classList.remove('hide');
@@ -348,6 +350,7 @@ function drawLines(box, days, series, fv, fromMin) {
   });
   svg.addEventListener('pointerleave', () => tip.classList.add('hide'));
 }
+/*__FULL__*/
 </script>
 </body>
 </html>

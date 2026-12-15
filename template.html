@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
-<title>Raylion · TikTok 数据看板</title>
+<title>Raylion · 数据看板</title>
 <style>
 :root{--bg:#f4f6f9;--panel:#fff;--fg:#17202b;--muted:#6b7684;--line:#e3e7ed;--accent:#1d4e89;--ok:#1f9d55;--bad:#d64545;--warn:#c9821b;--r:14px}
 @media (prefers-color-scheme:dark){:root{--bg:#0f141a;--panel:#171e26;--fg:#e8edf3;--muted:#93a0af;--line:#27313c;--accent:#6aa5ec}}
@@ -25,6 +25,7 @@ button{font:inherit;cursor:pointer}
 /* app */
 .wrap{max-width:1180px;margin:0 auto;padding:0 16px 48px}
 .hero{background:linear-gradient(135deg,#0d2a4d,#1b6f86);color:#fff;border-radius:0 0 22px 22px;padding:22px 20px 20px;margin:0 -16px 18px}
+.hero .ctrl:empty{display:none}
 .hero .top{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between}
 .hero h1{margin:0;font-size:22px;font-weight:600}
 .hero .sub{color:rgba(255,255,255,.78);font-size:13px}
@@ -80,7 +81,7 @@ a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
 <body>
 <div id="login">
   <form class="lbox" id="lform" autocomplete="on">
-    <h1>Raylion · TikTok 数据看板</h1>
+    <h1>Raylion · 数据看板</h1>
     <p>请输入访问密码。内容已加密，密码只在你的浏览器里校验。</p>
     <input type="text" name="username" value="raylion" autocomplete="username" class="hide" aria-hidden="true" tabindex="-1">
     <input type="password" id="pw" placeholder="访问密码" autocomplete="current-password" required aria-label="访问密码">
@@ -128,10 +129,18 @@ const NS = 'http://www.w3.org/2000/svg';
 const sv = (tag, attrs) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e; };
 
 let D, S;
+const PLAT = {
+  ads: { l: 'TikTok Ads', cl: 'TikTok 推广', ico: '📈', g: 'linear-gradient(135deg,#0d2a4d,#1b6f86)' },
+  tt: { l: 'TikTok 自然', ico: '🎵', g: 'linear-gradient(135deg,#0b0f14,#14454b 70%,#1d6f78)' },
+  yt: { l: 'YouTube', ico: '▶️', g: 'linear-gradient(135deg,#4a0707,#b42121)' },
+  fb: { l: 'Facebook', ico: '📘', g: 'linear-gradient(135deg,#0a2a63,#1565d8)' },
+  ig: { l: 'Instagram', ico: '📸', g: 'linear-gradient(135deg,#4f2a8a,#a8326f 55%,#c1572e)' }
+};
 function start(data) {
-  D = data; S = { range: '7', brand: '', tm: D.mode === 'internal' ? 'spend' : 'follows', cv: 'text' };
+  D = data; let plat = 'ads'; try { plat = localStorage.getItem('raylion-plat') || 'ads'; } catch (e) { /* ignore */ }
+  S = { plat: PLAT[plat] ? plat : 'ads', range: '7', brand: '', tm: D.mode === 'internal' ? 'spend' : 'follows', om: 'followers', cv: 'text' };
   $('login').classList.add('hide'); $('app').classList.remove('hide');
-  document.title = D.mode === 'internal' ? 'Raylion · TikTok 数据看板' : D.brands[0] + ' · TikTok 增长看板';
+  document.title = D.mode === 'internal' ? 'Raylion · 数据看板' : D.brands[0] + ' · 增长看板';
   render();
 }
 const C = (b) => (D.colors && D.colors[b]) || '#7a8b99';
@@ -145,96 +154,113 @@ function rangeDates() {
   const n = Number(S.range); return [addDays(t, -(n - 1)), t];
 }
 function prevDates() { const [a, b] = rangeDates(); const n = Math.round((Date.parse(b) - Date.parse(a)) / 864e5) + 1; return [addDays(a, -n), addDays(a, -1)]; }
-// ads row: [date, brand, cid, label, old, spend, imp, clicks, plays, follows, pv]
-function sumAds([a, b]) {
-  const s = { spend: 0, imp: 0, clk: 0, play: 0, fol: 0, pv: 0, n: 0 };
-  D.ads.forEach((r) => { if (r[0] < a || r[0] > b || !brandOk(r[1])) return; s.spend += r[5] || 0; s.imp += r[6]; s.clk += r[7]; s.play += r[8]; s.fol += r[9]; s.pv += r[10]; s.n++; });
+function sumAds([a, b], only) {
+  const s = { spend: 0, imp: 0, clk: 0, play: 0, fol: 0, pv: 0 };
+  D.ads.forEach((r) => { if (r[0] < a || r[0] > b || !(only ? r[1] === only : brandOk(r[1]))) return; s.spend += r[5] || 0; s.imp += r[6]; s.clk += r[7]; s.play += r[8]; s.fol += r[9]; s.pv += r[10]; });
   s.cpf = s.fol ? s.spend / s.fol : null; return s;
 }
-function delta(cur, prev) {
-  if (prev == null || !prev || cur == null) return null; return (cur - prev) / prev * 100;
-}
+const delta = (cur, prev) => (prev == null || !prev || cur == null ? null : (cur - prev) / prev * 100);
 function dEl(p, goodUp) {
   if (p == null) return el('span', null, '—');
-  const cls = p === 0 ? '' : ((p > 0) === goodUp ? 'up' : 'down');
-  return el('span', { class: cls }, (p > 0 ? '▲ ' : p < 0 ? '▼ ' : '') + Math.abs(p).toFixed(1) + '%');
+  return el('span', { class: p === 0 ? '' : ((p > 0) === goodUp ? 'up' : 'down') }, (p > 0 ? '▲ ' : p < 0 ? '▼ ' : '') + Math.abs(p).toFixed(1) + '%');
 }
 function orgLatest(b) {
   const rows = D.organic.filter((r) => r[1] === b && r[2]).sort((x, y) => (x[0] < y[0] ? -1 : 1));
   const last = rows[rows.length - 1]; if (!last) return {};
   const prev = rows.filter((r) => r[0] <= addDays(last[0], -7)).pop();
   const win = D.organic.filter((r) => r[1] === b && r[0] > addDays(D.today, -8));
-  return { f: last[2], at: last[0], g7: prev ? last[2] - prev[2] : null, v7: win.reduce((a, r) => a + (r[3] || 0), 0), pv7: win.reduce((a, r) => a + (r[4] || 0), 0) };
+  return { f: last[2], at: last[0], g7: prev ? last[2] - prev[2] : null, v7: win.reduce((a, r) => a + (r[3] || 0), 0), pv7: win.reduce((a, r) => a + (r[4] || 0), 0), e7: win.reduce((a, r) => a + (r[5] || 0) + (r[6] || 0) + (r[7] || 0), 0) };
+}
+const kc = (k, v, d, c) => el('div', { class: 'card', style: '--c:' + c }, el('div', { class: 'k' }, k), el('div', { class: 'v' }, v), el('div', { class: 'd' }, d));
+const sec = (title, note, ...kids) => el('section', { class: 'sec' }, typeof title === 'string' ? el('h2', null, title) : title, note ? el('p', { class: 'note' }, note) : null, ...kids);
+const pills = (opts, cur, on) => el('div', { class: 'pills' }, opts.map(([v, l]) => el('button', { type: 'button', 'aria-pressed': String(cur === v), onclick: () => on(v) }, l)));
+const link = (u, t) => (safeUrl(u) ? el('a', { href: safeUrl(u), target: '_blank', rel: 'noopener noreferrer' }, t || '打开 ↗') : '—');
+const dot = (b) => el('span', { class: 'dot', style: 'background:' + C(b) });
+function table(head, rows, numFrom, numTo) {
+  const tb = el('tbody'); rows.forEach((r) => tb.append(el('tr', null, r.map((c, i) => el('td', { class: i >= numFrom && i <= numTo ? 'n' : '' }, c)))));
+  if (!rows.length) tb.append(el('tr', null, el('td', { colspan: head.length, style: 'color:var(--muted)' }, '没有数据')));
+  return el('div', { class: 'tw' }, el('table', null, el('thead', null, el('tr', null, head.map((h, i) => el('th', { class: i >= numFrom && i <= numTo ? 'n' : '' }, h)))), tb));
 }
 
-/* ---------- render ---------- */
 function render() {
   const app = $('app'); app.replaceChildren();
   const w = el('div', { class: 'wrap' }); app.append(w);
-  const segBtns = (opts, cur, on) => el('div', { class: 'seg', role: 'group' }, opts.map(([v, l]) => el('button', { type: 'button', 'aria-pressed': String(cur === v), onclick: () => on(v) }, l)));
-  const title = internal() ? 'Raylion · TikTok 数据看板' : BL(D.brands[0]) + ' · TikTok 增长看板';
-  const ctrl = el('div', { class: 'ctrl' }, segBtns([['today', '今天'], ['yday', '昨天'], ['7', '近 7 天'], ['14', '近 14 天']], S.range, (v) => { S.range = v; render(); }));
-  if (internal()) ctrl.append(segBtns([['', '全部品牌'], ...D.brands.map((b) => [b, BL(b)])], S.brand, (v) => { S.brand = v; render(); }));
+  const seg = (opts, cur, on) => el('div', { class: 'seg', role: 'group' }, opts.map(([v, l]) => el('button', { type: 'button', 'aria-pressed': String(cur === v), onclick: () => on(v) }, l)));
+  const P = PLAT[S.plat];
+  const plats = seg(Object.keys(PLAT).map((k) => [k, PLAT[k].ico + ' ' + (!internal() && PLAT[k].cl ? PLAT[k].cl : PLAT[k].l)]), S.plat, (v) => { S.plat = v; try { localStorage.setItem('raylion-plat', v); } catch (e) { /* ignore */ } render(); });
+  const ctrl = el('div', { class: 'ctrl' });
+  if (S.plat === 'ads') ctrl.append(seg([['today', '今天'], ['yday', '昨天'], ['7', '近 7 天'], ['14', '近 14 天']], S.range, (v) => { S.range = v; render(); }));
+  if (internal()) ctrl.append(seg([['', '全部品牌'], ...D.brands.map((b) => [b, BL(b)])], S.brand, (v) => { S.brand = v; render(); }));
   const [a, b] = rangeDates();
-  w.append(el('div', { class: 'hero' },
-    el('div', { class: 'top' }, el('div', null, el('h1', null, title), el('div', { class: 'sub' }, '数据更新于 ' + D.gen + '（北京时间）· 当前范围 ' + (a === b ? a : a + ' 至 ' + b))),
+  const title = internal() ? 'Raylion · 数据看板' : BL(D.brands[0]) + ' · 增长看板';
+  const sub = '数据更新于 ' + D.gen + '（北京时间）' + (S.plat === 'ads' ? ' · 当前范围 ' + (a === b ? a : a + ' 至 ' + b) : ' · 自然流量，不含推广');
+  const hero = el('div', { class: 'hero', style: 'background:' + P.g },
+    el('div', { class: 'top' }, el('div', null, el('h1', null, title), el('div', { class: 'sub' }, sub)),
       el('button', { class: 'out', type: 'button', onclick: () => { try { localStorage.removeItem(KEY); } catch (e) { /* ignore */ } location.reload(); } }, '退出')),
-    ctrl));
+    el('div', { class: 'ctrl' }, plats), ctrl);
+  w.append(hero);
+  ({ ads: renderAds, tt: renderTT, yt: (x) => renderSocial('yt', x), fb: (x) => renderSocial('fb', x), ig: renderIG })[S.plat](w);
+  w.append(el('div', { class: 'foot' }, internal() ? '内部版 · 含消耗和余额，请勿转发给客户' : 'Raylion · 数据每小时更新'));
+}
+
+function renderAds(w) {
   if (internal() && D.balance != null) {
     const s7 = sumAds([addDays(D.today, -7), addDays(D.today, -1)]); const avg = s7.spend / 7; const days = avg > 0 ? D.balance / avg : null;
     if (days != null && days < 3) w.append(el('div', { class: 'alert', role: 'status' }, '🔴 账户余额 ' + fmtU(D.balance) + '，按近 7 天日均 ' + fmtU(avg) + ' 只够约 ' + days.toFixed(1) + ' 天，请尽快充值。'));
   }
-  // KPI
   const cur = sumAds(rangeDates()), prev = sumAds(prevDates());
-  const kc = (k, v, d, c) => el('div', { class: 'card', style: '--c:' + c }, el('div', { class: 'k' }, k), el('div', { class: 'v' }, v), el('div', { class: 'd' }, d));
   const vs = (x, y, up) => [dEl(delta(x, y), up), ' 较上一段'];
   const cards = el('div', { class: 'cards' });
   if (internal()) cards.append(kc('消耗', fmtU(cur.spend), vs(cur.spend, prev.spend, true), '#1d4e89'));
-  cards.append(kc(internal() ? '新增关注（广告）' : '新增关注', fmtI(cur.fol), vs(cur.fol, prev.fol, true), '#1b9aaa'));
+  cards.append(kc('新增关注', fmtI(cur.fol), vs(cur.fol, prev.fol, true), '#1b9aaa'));
   if (internal()) cards.append(kc('关注成本', fmtU(cur.cpf), vs(cur.cpf, prev.cpf, false), '#7a4fb8'));
-  cards.append(kc('视频播放', fmtI(cur.play), vs(cur.play, prev.play, true), '#2a78d6'));
-  cards.append(kc('展示', fmtI(cur.imp), vs(cur.imp, prev.imp, true), '#62b6e6'));
-  cards.append(kc('主页访问', fmtI(cur.pv), vs(cur.pv, prev.pv, true), '#e07a2e'));
+  cards.append(kc('视频播放', fmtI(cur.play), vs(cur.play, prev.play, true), '#2a78d6'), kc('展示', fmtI(cur.imp), vs(cur.imp, prev.imp, true), '#62b6e6'), kc('主页访问', fmtI(cur.pv), vs(cur.pv, prev.pv, true), '#e07a2e'));
   if (internal()) cards.append(kc('余额', fmtU(D.balance), '实时账户余额', '#d64545'));
   w.append(cards);
-  // brand / account cards
   const bs = D.brands.filter(brandOk);
-  const sec1 = el('section', { class: 'sec' }, el('h2', null, internal() ? '品牌概况' : '账号概况'),
-    el('p', { class: 'note' }, '粉丝数来自 TikTok 账号数据（一般晚 1–2 天）；近 7 天净增包含自然涨粉和推广带来的关注。'));
   const bg = el('div', { class: 'bgrid' });
   bs.forEach((br) => {
-    const o = orgLatest(br); const s = (() => { const keep = S.brand; S.brand = br; const r = sumAds(rangeDates()); S.brand = keep; return r; })();
-    const st = el('div', { class: 'st' },
-      el('span', null, '近 7 天净增 ', el('b', { class: o.g7 > 0 ? 'up' : '' }, o.g7 == null ? '—' : (o.g7 > 0 ? '+' : '') + fmtI(o.g7))),
-      el('span', null, '近 7 天自然播放 ', el('b', null, fmtI(o.v7))),
-      el('span', null, '本段新增关注 ', el('b', null, fmtI(s.fol))),
-      el('span', null, '本段播放 ', el('b', null, fmtI(s.play))));
-    if (internal()) st.append(el('span', null, '本段消耗 ', el('b', null, fmtU(s.spend))), el('span', null, '关注成本 ', el('b', null, fmtU(s.cpf))));
-    bg.append(el('div', { class: 'bcard', style: '--c:' + C(br) }, el('div', { class: 'n' }, BL(br)), el('div', { class: 'big' }, fmtI(o.f), el('span', { style: 'font-size:13px;color:var(--muted);font-weight:400' }, ' 粉丝' + (o.at ? '（' + o.at.slice(5) + '）' : ''))), st));
+    const s = sumAds(rangeDates(), br);
+    const st = el('div', { class: 'st' }, el('span', null, '新增关注 ', el('b', null, fmtI(s.fol))), el('span', null, '播放 ', el('b', null, fmtI(s.play))), el('span', null, '展示 ', el('b', null, fmtI(s.imp))), el('span', null, '主页访问 ', el('b', null, fmtI(s.pv))));
+    if (internal()) st.append(el('span', null, '关注成本 ', el('b', null, fmtU(s.cpf))), el('span', null, '点击 ', el('b', null, fmtI(s.clk))));
+    bg.append(el('div', { class: 'bcard', style: '--c:' + C(br) }, el('div', { class: 'n' }, BL(br)), el('div', { class: 'big' }, internal() ? fmtU(s.spend) : fmtI(s.fol), el('span', { style: 'font-size:13px;color:var(--muted);font-weight:400' }, internal() ? ' 消耗' : ' 新增关注')), st));
   });
-  sec1.append(bg); w.append(sec1);
-  // trend
-  const TM = internal() ? [['spend', '消耗'], ['follows', '新增关注'], ['plays', '播放'], ['followers', '粉丝总数']] : [['follows', '新增关注'], ['plays', '播放'], ['followers', '粉丝总数']];
-  const sec2 = el('section', { class: 'sec' }, el('div', { class: 'row' }, el('h2', null, '近 14 天走势'),
-    el('div', { class: 'pills' }, TM.map(([v, l]) => el('button', { type: 'button', 'aria-pressed': String(S.tm === v), onclick: () => { S.tm = v; render(); } }, l)))));
-  const ch = el('div', { class: 'chart' }); sec2.append(ch, el('div', { class: 'legend' }, bs.map((br) => el('span', null, el('i', { style: 'background:' + C(br) }), BL(br)))));
-  w.append(sec2); drawTrend(ch, bs);
-  // campaigns
+  w.append(sec('品牌拆分', '所选时间内各品牌的推广数据。', bg));
+  const TM = internal() ? [['spend', '消耗'], ['follows', '新增关注'], ['plays', '播放'], ['imp', '展示']] : [['follows', '新增关注'], ['plays', '播放'], ['imp', '展示']];
+  const days = []; for (let i = 13; i >= 0; i--) days.push(addDays(D.today, -i));
+  const k = { spend: 5, imp: 6, plays: 8, follows: 9 }[S.tm] || 9;
+  const series = bs.map((br) => ({ name: br, color: C(br), pts: days.map((d) => D.ads.filter((r) => r[0] === d && r[1] === br).reduce((x, r) => x + (r[k] || 0), 0)) }));
+  const ch = el('div', { class: 'chart' });
+  w.append(sec(el('div', { class: 'row' }, el('h2', null, '近 14 天走势'), pills(TM, S.tm, (v) => { S.tm = v; render(); })), null, ch, legend(bs)));
+  drawLines(ch, days, series, S.tm === 'spend' ? fmtU : fmtI, false);
   const camp = new Map(); const [ra, rb] = rangeDates();
   D.ads.forEach((r) => { if (r[0] < ra || r[0] > rb || !brandOk(r[1])) return; const o = camp.get(r[2]) || { b: r[1], l: r[3], old: r[4], spend: 0, imp: 0, clk: 0, play: 0, fol: 0, pv: 0 }; o.spend += r[5] || 0; o.imp += r[6]; o.clk += r[7]; o.play += r[8]; o.fol += r[9]; o.pv += r[10]; camp.set(r[2], o); });
   const rows = Array.from(camp.values()).filter((o) => o.imp > 0).sort((x, y) => (internal() ? y.spend - x.spend : y.fol - x.fol));
-  const sec3 = el('section', { class: 'sec' }, el('h2', null, internal() ? 'Campaign 明细' : '增长计划明细'),
-    el('p', { class: 'note' }, '所选时间内有数据的计划。' + (internal() ? '关注成本 = 消耗 ÷ 新增关注。' : '')));
   const head = ['品牌', '计划', ...(internal() ? ['消耗'] : []), '展示', '播放', '新增关注', ...(internal() ? ['关注成本'] : []), '点击', '主页访问'];
-  const tb = el('tbody');
-  rows.forEach((o) => tb.append(el('tr', null, el('td', null, el('span', { class: 'dot', style: 'background:' + C(o.b) }), o.b), el('td', null, o.l || '—', o.old ? ' ' : '', o.old ? el('span', { class: 'tag mut' }, '已停') : null),
-    ...(internal() ? [el('td', { class: 'n' }, fmtU(o.spend))] : []), el('td', { class: 'n' }, fmtI(o.imp)), el('td', { class: 'n' }, fmtI(o.play)), el('td', { class: 'n' }, fmtI(o.fol)),
-    ...(internal() ? [el('td', { class: 'n' }, o.fol ? fmtU(o.spend / o.fol) : '—')] : []), el('td', { class: 'n' }, fmtI(o.clk)), el('td', { class: 'n' }, fmtI(o.pv)))));
-  if (!rows.length) tb.append(el('tr', null, el('td', { colspan: head.length, style: 'color:var(--muted)' }, '所选时间内没有数据')));
-  sec3.append(el('div', { class: 'tw' }, el('table', null, el('thead', null, el('tr', null, head.map((h, i) => el('th', { class: i >= 2 ? 'n' : '' }, h)))), tb)));
-  w.append(sec3);
-  // progress
-  const sec4 = el('section', { class: 'sec' }, el('h2', null, '视频发布进度'), el('p', { class: 'note' }, '按账号实际发布的视频计数，从合同开始日算到今天；预计完成日按目前的平均速度推算。'));
+  const body = rows.map((o) => [[dot(o.b), o.b], [o.l || '—', o.old ? ' ' : '', o.old ? el('span', { class: 'tag mut' }, '已停') : ''], ...(internal() ? [fmtU(o.spend)] : []), fmtI(o.imp), fmtI(o.play), fmtI(o.fol), ...(internal() ? [o.fol ? fmtU(o.spend / o.fol) : '—'] : []), fmtI(o.clk), fmtI(o.pv)]);
+  w.append(sec(internal() ? 'Campaign 明细' : '增长计划明细', '所选时间内有数据的计划。' + (internal() ? '关注成本 = 消耗 ÷ 新增关注。' : ''), table(head, body, 2, head.length - 1)));
+}
+
+function legend(bs) { return el('div', { class: 'legend' }, bs.map((br) => el('span', null, el('i', { style: 'background:' + C(br) }), BL(br)))); }
+
+function renderTT(w) {
+  const bs = D.brands.filter(brandOk);
+  const os = bs.map((br) => [br, orgLatest(br)]);
+  const sum = (k) => os.reduce((x, [, o]) => x + (o[k] || 0), 0);
+  w.append(el('div', { class: 'cards' }, kc('粉丝总数', fmtI(sum('f')), ['近 7 天净增 ', el('span', { class: 'up' }, '+' + fmtI(sum('g7')))], '#1b9aaa'),
+    kc('近 7 天播放', fmtI(sum('v7')), '账号全部视频', '#2a78d6'), kc('近 7 天互动', fmtI(sum('e7')), '点赞 + 评论 + 分享', '#7a4fb8'), kc('近 7 天主页访问', fmtI(sum('pv7')), '', '#e07a2e')));
+  const bg = el('div', { class: 'bgrid' });
+  os.forEach(([br, o]) => bg.append(el('div', { class: 'bcard', style: '--c:' + C(br) }, el('div', { class: 'n' }, BL(br)),
+    el('div', { class: 'big' }, fmtI(o.f), el('span', { style: 'font-size:13px;color:var(--muted);font-weight:400' }, ' 粉丝' + (o.at ? '（' + o.at.slice(5) + '）' : ''))),
+    el('div', { class: 'st' }, el('span', null, '近 7 天净增 ', el('b', { class: o.g7 > 0 ? 'up' : '' }, o.g7 == null ? '—' : (o.g7 > 0 ? '+' : '') + fmtI(o.g7))), el('span', null, '近 7 天播放 ', el('b', null, fmtI(o.v7))),
+      el('span', null, '近 7 天互动 ', el('b', null, fmtI(o.e7))), el('span', null, '主页访问 ', el('b', null, fmtI(o.pv7)))))));
+  w.append(sec('账号概况', '来自 TikTok 账号数据，一般晚 1–2 天；粉丝净增包含自然涨粉和推广带来的关注。', bg));
+  const days = []; for (let i = 13; i >= 0; i--) days.push(addDays(D.today, -i));
+  const idx = { followers: 2, views: 3, pv: 4 }[S.om];
+  const series = bs.map((br) => ({ name: br, color: C(br), pts: days.map((d) => { const r = D.organic.find((x) => x[0] === d && x[1] === br); const v = r ? r[idx] : null; return S.om === 'followers' ? (v || null) : v; }) }));
+  const ch = el('div', { class: 'chart' });
+  w.append(sec(el('div', { class: 'row' }, el('h2', null, '近 14 天走势'), pills([['followers', '粉丝总数'], ['views', '播放'], ['pv', '主页访问']], S.om, (v) => { S.om = v; render(); })), null, ch, legend(bs)));
+  drawLines(ch, days, series, fmtI, S.om === 'followers');
   const pg = el('div', { class: 'bgrid' });
   D.progress.filter((p) => brandOk(p.b)).forEach((p) => {
     const pct = p.total ? Math.min(100, p.done / p.total * 100) : 0;
@@ -246,57 +272,79 @@ function render() {
         el('span', null, '平均每周 ', el('b', null, p.per_week == null ? '—' : String(p.per_week))), el('span', null, '近 7 天 ', el('b', null, String(p.last7))),
         el('span', null, '最近发布 ', el('b', null, p.last ? p.last.slice(5) : '—')), el('span', null, '预计完成 ', el('b', null, p.eta || '—')))));
   });
-  sec4.append(pg); w.append(sec4);
-  // videos
+  w.append(sec('视频发布进度', '按账号实际发布的视频计数，从合同开始日算到今天；预计完成日按目前的平均速度推算。', pg));
   const vids = D.videos.filter((v) => brandOk(v.b) && v.d >= addDays(D.today, -30)).sort((x, y) => y.v - x.v).slice(0, 12);
-  const sec5 = el('section', { class: 'sec' }, el('h2', null, '近 30 天视频表现'), el('p', { class: 'note' }, '近 30 天发布的视频，按累计播放排序（含推广带来的播放）。'));
-  const vt = el('tbody');
-  vids.forEach((v) => vt.append(el('tr', null, el('td', null, el('span', { class: 'dot', style: 'background:' + C(v.b) }), v.b), el('td', null, v.cap || '（无文案）'), el('td', null, v.d.slice(5)),
-    el('td', { class: 'n' }, fmtI(v.v)), el('td', { class: 'n' }, fmtI(v.l)), el('td', { class: 'n' }, fmtI(v.c)), el('td', { class: 'n' }, fmtI(v.nf)),
-    el('td', null, safeUrl(v.url) ? el('a', { href: safeUrl(v.url), target: '_blank', rel: 'noopener noreferrer' }, '打开 ↗') : '—'))));
-  if (!vids.length) vt.append(el('tr', null, el('td', { colspan: 8, style: 'color:var(--muted)' }, '近 30 天没有视频')));
-  sec5.append(el('div', { class: 'tw' }, el('table', null, el('thead', null, el('tr', null, ['品牌', '视频', '发布', '播放', '点赞', '评论', '带来关注', ''].map((h, i) => el('th', { class: i >= 3 && i <= 6 ? 'n' : '' }, h)))), vt)));
-  w.append(sec5);
-  // comments
-  const cms = D.comments.filter((c) => brandOk(c.b) && (S.cv === 'all' || (S.cv === 'q' ? c.q : S.cv === 'lead' ? c.lead : true)));
-  const sec6 = el('section', { class: 'sec' }, el('div', { class: 'row' }, el('h2', null, '观众评论'),
-    el('div', { class: 'pills' }, [['text', '全部文字评论'], ['q', '提问/询价'], ['lead', '可能是询盘']].map(([v, l]) => el('button', { type: 'button', 'aria-pressed': String(S.cv === v), onclick: () => { S.cv = v; render(); } }, l)))),
-    el('p', { class: 'note' }, '近 60 天视频下有文字的评论（不含纯表情），最新的在前。'));
-  cms.slice(0, 60).forEach((c) => sec6.append(el('div', { class: 'cm', style: '--c:' + C(c.b) },
-    el('div', { class: 'h' }, el('b', { style: 'color:var(--fg)' }, BL(c.b)), '@' + c.by, c.t ? '· ' + c.t.slice(5) : '', c.lead ? el('span', { class: 'tag lead' }, '可能是询盘') : (c.q ? el('span', { class: 'tag q' }, '提问') : null),
-      safeUrl(c.url) ? el('a', { href: safeUrl(c.url), target: '_blank', rel: 'noopener noreferrer' }, '看视频 ↗') : null),
+  w.append(sec('近 30 天视频表现', '近 30 天发布的视频，按累计播放排序（含推广带来的播放）。',
+    table(['品牌', '视频', '发布', '播放', '点赞', '评论', '带来关注', ''], vids.map((v) => [[dot(v.b), v.b], v.cap || '（无文案）', v.d.slice(5), fmtI(v.v), fmtI(v.l), fmtI(v.c), fmtI(v.nf), link(v.url)]), 3, 6)));
+  const cms = D.comments.filter((c) => brandOk(c.b) && (S.cv === 'text' || (S.cv === 'q' ? c.q : c.lead)));
+  const cs = sec(el('div', { class: 'row' }, el('h2', null, '观众评论'), pills([['text', '全部文字评论'], ['q', '提问/询价'], ['lead', '可能是询盘']], S.cv, (v) => { S.cv = v; render(); })), '近 60 天视频下有文字的评论（不含纯表情），最新的在前。');
+  cms.slice(0, 60).forEach((c) => cs.append(el('div', { class: 'cm', style: '--c:' + C(c.b) },
+    el('div', { class: 'h' }, el('b', { style: 'color:var(--fg)' }, BL(c.b)), '@' + c.by, c.t ? '· ' + c.t.slice(5) : '', c.lead ? el('span', { class: 'tag lead' }, '可能是询盘') : (c.q ? el('span', { class: 'tag q' }, '提问') : ''), safeUrl(c.url) ? link(c.url, '看视频 ↗') : ''),
     el('div', { class: 't' }, c.text))));
-  if (!cms.length) sec6.append(el('p', { class: 'note' }, '这一类没有评论。'));
-  w.append(sec6);
-  w.append(el('div', { class: 'foot' }, internal() ? '内部版 · 含消耗和余额，请勿转发给客户' : 'Raylion · 数据每小时更新'));
+  if (!cms.length) cs.append(el('p', { class: 'note' }, '这一类没有评论。'));
+  w.append(cs);
 }
 
-function drawTrend(box, bs) {
-  const days = []; for (let i = 13; i >= 0; i--) days.push(addDays(D.today, -i));
-  const series = bs.map((br) => ({ br, pts: days.map((d) => {
-    if (S.tm === 'followers') { const r = D.organic.find((x) => x[0] === d && x[1] === br && x[2]); return r ? r[2] : null; }
-    const k = { spend: 5, plays: 8, follows: 9 }[S.tm]; let s = 0, any = false; D.ads.forEach((r) => { if (r[0] === d && r[1] === br) { s += r[k] || 0; any = true; } }); return any ? s : 0;
-  }) }));
+const SOC = {
+  yt: { name: 'YouTube', f: '订阅', v: '观看', e: '互动', p: '视频', note: '频道数据一般晚 2–3 天出数；互动 = 点赞 + 评论 + 分享。', color: '#e02b2b' },
+  fb: { name: 'Facebook 主页', f: '主页关注', v: '展示', e: '互动', p: '帖子', note: '主页数据一般晚 1 天；展示 = 主页和帖子被看到的次数，互动 = 帖子的赞、评论、分享和点击。', color: '#1877f2' }
+};
+function renderSocial(p) {
+  const w = arguments.length > 1 ? arguments[1] : document.querySelector('#app .wrap');
+  const M = SOC[p]; const data = (D.social && D.social[p]) || {};
+  const bs = D.brands.filter(brandOk); const on = bs.filter((b) => data[b]);
+  const d7 = addDays(D.today, -7), d30 = addDays(D.today, -30);
+  const st = (b) => { const o = data[b]; const win = o.daily.filter((r) => r[0] > d7); return { f: o.f, v7: win.reduce((x, r) => x + r[1], 0), e7: win.reduce((x, r) => x + r[2], 0), g7: win.reduce((x, r) => x + r[3], 0), n30: o.items.filter((i) => i.d > d30).length, last: o.items.length ? o.items[0].d : null, at: o.daily.length ? o.daily[o.daily.length - 1][0] : null }; };
+  const all = on.map((b) => st(b)); const sm = (k) => all.reduce((x, o) => x + (o[k] || 0), 0);
+  w.append(el('div', { class: 'cards' }, kc('已连接品牌', on.length + ' / ' + bs.length, on.join('、') || '还没有连接', M.color), kc(M.f + '合计', fmtI(sm('f')), ['近 7 天净增 ', fmtI(sm('g7'))], '#1b9aaa'),
+    kc('近 7 天' + M.v, fmtI(sm('v7')), '', '#2a78d6'), kc('近 7 天' + M.e, fmtI(sm('e7')), '近 30 天发布 ' + fmtI(sm('n30')) + ' 条', '#7a4fb8')));
+  const bg = el('div', { class: 'bgrid' });
+  bs.forEach((b) => {
+    if (!data[b]) { bg.append(el('div', { class: 'bcard', style: '--c:' + C(b) + ';border-style:dashed' }, el('div', { class: 'n', style: 'display:flex;justify-content:space-between' }, BL(b), el('span', { class: 'tag mut' }, '未连接')), el('div', { class: 'note', style: 'color:var(--muted);font-size:13px' }, '这个品牌的 ' + M.name + ' 还没接入看板。'))); return; }
+    const o = st(b);
+    bg.append(el('div', { class: 'bcard', style: '--c:' + C(b) }, el('div', { class: 'n', style: 'display:flex;justify-content:space-between' }, BL(b), el('span', { class: 'tag ok' }, '已连接')),
+      el('div', { class: 'big' }, fmtI(o.f), el('span', { style: 'font-size:13px;color:var(--muted);font-weight:400' }, ' ' + M.f)),
+      el('div', { class: 'st' }, el('span', null, '近 7 天' + M.v + ' ', el('b', null, fmtI(o.v7))), el('span', null, '近 7 天' + M.e + ' ', el('b', null, fmtI(o.e7))),
+        el('span', null, '近 30 天' + M.p + ' ', el('b', null, o.n30 + ' 条')), el('span', null, '最近发布 ', el('b', null, o.last ? o.last.slice(5) : '—'))),
+      o.at ? el('div', { style: 'font-size:12px;color:var(--muted)' }, '数据截至 ' + o.at.slice(5)) : ''));
+  });
+  w.append(sec(M.name + ' · 品牌账号', M.note, bg));
+  if (on.length) {
+    const days = []; for (let i = 29; i >= 0; i--) days.push(addDays(D.today, -i));
+    const ch = el('div', { class: 'chart' });
+    w.append(sec('近 30 天每日' + M.v, null, ch, legend(on)));
+    drawLines(ch, days, on.map((b) => ({ name: b, color: C(b), pts: days.map((d) => { const r = data[b].daily.find((x) => x[0] === d); return r ? r[1] : 0; }) })), fmtI, false);
+    const items = on.flatMap((b) => data[b].items.map((i) => Object.assign({ b }, i))).sort((x, y) => (x.d < y.d ? 1 : -1)).slice(0, 15);
+    w.append(sec('最近发布的' + M.p, p === 'yt' ? '观看为视频累计观看。' : '展示为帖子累计展示。', table(['品牌', M.p, '发布', p === 'yt' ? '观看' : '展示', '互动', ''], items.map((i) => [[dot(i.b), i.b], i.t || '（无标题）', i.d.slice(5), fmtI(i.v), fmtI(i.e), link(i.url)]), 3, 4)));
+  }
+}
+function renderIG(w) {
+  const bg = el('div', { class: 'bgrid' });
+  D.brands.filter(brandOk).forEach((b) => bg.append(el('div', { class: 'bcard', style: '--c:' + C(b) + ';border-style:dashed' }, el('div', { class: 'n', style: 'display:flex;justify-content:space-between' }, BL(b), el('span', { class: 'tag mut' }, '未连接')), el('div', { style: 'color:var(--muted);font-size:13px' }, 'Instagram 还没有接入看板。'))));
+  w.append(sec('Instagram · 品牌账号', '接入后这里会显示粉丝、播放、互动和最近的帖子。', bg));
+}
+
+function drawLines(box, days, series, fv, fromMin) {
   const vals = series.flatMap((s) => s.pts).filter((v) => v != null);
   const W = Math.max(320, box.clientWidth || 800), H = 240, ml = 56, mr = 12, mt = 10, mb = 26;
-  const lo = S.tm === 'followers' && vals.length ? Math.min(...vals) * 0.95 : 0, hi = (vals.length ? Math.max(...vals) : 1) * 1.08 || 1;
+  const lo = fromMin && vals.length ? Math.min(...vals) * 0.95 : 0, hi = (vals.length ? Math.max(...vals) : 1) * 1.08 || 1;
   const x = (i) => ml + i * (W - ml - mr) / (days.length - 1), y = (v) => mt + (1 - (v - lo) / (hi - lo || 1)) * (H - mt - mb);
-  const svg = sv('svg', { viewBox: '0 0 ' + W + ' ' + H, role: 'img', 'aria-label': '近 14 天走势' });
-  const f = S.tm === 'spend' ? (v) => '$' + Math.round(v) : (v) => (v >= 1000 ? (v / 1000).toFixed(v >= 10000 ? 0 : 1) + 'k' : Math.round(v));
+  const svg = sv('svg', { viewBox: '0 0 ' + W + ' ' + H, role: 'img', 'aria-label': '走势图' });
+  const f = fv === fmtU ? (v) => '$' + Math.round(v) : (v) => (v >= 1000 ? (v / 1000).toFixed(v >= 10000 ? 0 : 1) + 'k' : String(Math.round(v)));
   for (let i = 0; i <= 4; i++) { const v = lo + (hi - lo) * i / 4; const yy = y(v); svg.append(sv('line', { x1: ml, x2: W - mr, y1: yy, y2: yy, stroke: 'currentColor', 'stroke-opacity': '0.08' })); const t = sv('text', { x: ml - 6, y: yy + 4, 'text-anchor': 'end' }); t.textContent = f(v); svg.append(t); }
-  days.forEach((d, i) => { if (i % 2) return; const t = sv('text', { x: x(i), y: H - 6, 'text-anchor': 'middle' }); t.textContent = d.slice(5).replace('-', '/'); svg.append(t); });
+  const step = Math.ceil(days.length / 8);
+  days.forEach((d, i) => { if (i % step) return; const t = sv('text', { x: x(i), y: H - 6, 'text-anchor': 'middle' }); t.textContent = d.slice(5).replace('-', '/'); svg.append(t); });
   series.forEach((s) => {
     let p = ''; s.pts.forEach((v, i) => { if (v == null) return; p += (p ? 'L' : 'M') + x(i).toFixed(1) + ',' + y(v).toFixed(1); });
-    svg.append(sv('path', { d: p, fill: 'none', stroke: C(s.br), 'stroke-width': '2.5', 'stroke-linejoin': 'round' }));
-    s.pts.forEach((v, i) => { if (v != null) svg.append(sv('circle', { cx: x(i), cy: y(v), r: 3, fill: C(s.br) })); });
+    svg.append(sv('path', { d: p, fill: 'none', stroke: s.color, 'stroke-width': '2.5', 'stroke-linejoin': 'round' }));
+    s.pts.forEach((v, i) => { if (v != null) svg.append(sv('circle', { cx: x(i), cy: y(v), r: 2.8, fill: s.color })); });
   });
   box.style.color = 'var(--fg)'; box.replaceChildren(svg);
   const tip = el('div', { class: 'tip hide' }); box.append(tip);
-  const fv = S.tm === 'spend' ? fmtU : fmtI;
   svg.addEventListener('pointermove', (ev) => {
     const r = svg.getBoundingClientRect(); const px = (ev.clientX - r.left) * W / r.width; const i = Math.max(0, Math.min(days.length - 1, Math.round((px - ml) / ((W - ml - mr) / (days.length - 1)))));
-    tip.replaceChildren(el('b', null, days[i]), ...series.map((s) => el('div', null, el('span', { style: 'color:' + C(s.br) }, '● '), s.br + '  ' + fv(s.pts[i]))));
-    tip.classList.remove('hide'); const left = (ev.clientX - r.left) + 14; tip.style.left = Math.min(left, r.width - 170) + 'px'; tip.style.top = '8px';
+    tip.replaceChildren(el('b', null, days[i]), ...series.map((s) => el('div', null, el('span', { style: 'color:' + s.color }, '● '), s.name + '  ' + fv(s.pts[i]))));
+    tip.classList.remove('hide'); tip.style.left = Math.min((ev.clientX - r.left) + 14, r.width - 170) + 'px'; tip.style.top = '8px';
   });
   svg.addEventListener('pointerleave', () => tip.classList.add('hide'));
 }

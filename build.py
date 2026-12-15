@@ -7,6 +7,11 @@ Inputs (raw/ is git-ignored and never committed; it holds plain data):
   raw/videos.json    [[video_id, username, created_utc_iso, views, likes, comments, shares, new_followers, caption], ...]
   raw/comments.json  [[account_username, comment_id, video_id, commenter, text], ...]  (only comments written by other people)
   raw/meta.json      {"balance": 12.34}
+  raw/social.json    {"yt_daily": [[date, channel, views, likes, comments, shares, subs_gained, subs_lost]],
+                      "yt_channels": [[channel, subscribers, video_count, total_views]],
+                      "yt_videos": [[channel, video_id, title, published_at_utc, views, likes, comments]],
+                      "fb_daily": [[date, page, page_follows, daily_follows, impressions, engagements, video_views]],
+                      "fb_posts": [[page, created_utc, message, impressions, engagements, permalink]]}
 Passwords come from the environment (never stored in the repo):
   DASH_PW_INTERNAL, DASH_PW_ESHINE, DASH_PW_BMAG, DASH_PW_SHINEPETS
 State kept in the repo (public info only): state/posts.json = every post seen since the contract start,
@@ -137,10 +142,49 @@ def collect():
         comments.append({'b': b, 't': id_time(cid), 'by': by or '', 'text': text[:400], 'lead': bool(L.search(text)), 'q': bool(Q.search(text)),
                          'url': 'https://www.tiktok.com/@%s/video/%s' % (user, vid) if vid else None})
     comments.sort(key=lambda x: x['t'], reverse=True)
+    social = collect_social(read_json('social.json', {}))
     meta = read_json('meta.json', {})
     return {'gen': now.strftime('%Y-%m-%d %H:%M'), 'today': today, 'ads': ads, 'organic': organic, 'videos': videos,
-            'progress': progress, 'comments': comments[:150], 'balance': meta.get('balance'),
+            'progress': progress, 'comments': comments[:150], 'balance': meta.get('balance'), 'social': social,
             'colors': {k: v['color'] for k, v in BRANDS.items()}, 'emo': {k: v['emo'] for k, v in BRANDS.items()}}
+
+
+def key4(s):
+    return re.sub(r'[^a-z]', '', (s or '').lower())[:4]
+
+
+def brand_of_account(name):
+    k = key4(name)
+    return next((b for b in BRANDS if key4(b) == k), None)
+
+
+def collect_social(raw):
+    """YouTube and Facebook, per brand. Accounts whose name matches no brand are left out."""
+    yt, fb = {}, {}
+    for name, subs, vcount, views in raw.get('yt_channels', []):
+        b = brand_of_account(name)
+        if b: yt[b] = {'name': name, 'f': subs, 'total_views': views, 'video_count': vcount, 'daily': [], 'items': []}
+    for d, name, v, l, c, sh, g, lo in raw.get('yt_daily', []):
+        b = brand_of_account(name)
+        if b in yt: yt[b]['daily'].append([d[:10], v or 0, (l or 0) + (c or 0) + (sh or 0), (g or 0) - (lo or 0)])
+    for name, vid, title, pub, v, l, c in raw.get('yt_videos', []):
+        b = brand_of_account(name)
+        if b in yt: yt[b]['items'].append({'d': bj_date(pub or ''), 't': (title or '')[:140], 'v': v or 0, 'e': (l or 0) + (c or 0), 'url': 'https://www.youtube.com/watch?v=' + vid})
+    for d, name, follows, dfol, imp, eng, vv in raw.get('fb_daily', []):
+        b = brand_of_account(name)
+        if not b: continue
+        o = fb.setdefault(b, {'name': name, 'f': None, 'daily': [], 'items': []})
+        o['daily'].append([d[:10], imp or 0, eng or 0, dfol or 0])
+        if follows is not None: o['f'] = follows
+    for name, created, msg, imp, eng, url in raw.get('fb_posts', []):
+        b = brand_of_account(name)
+        if not b: continue
+        o = fb.setdefault(b, {'name': name, 'f': None, 'daily': [], 'items': []})
+        o['items'].append({'d': bj_date(created or ''), 't': (msg or '')[:140], 'v': imp or 0, 'e': eng or 0, 'url': url})
+    for p in (yt, fb):
+        for o in p.values():
+            o['daily'].sort(); o['items'].sort(key=lambda x: x['d'], reverse=True); o['items'] = o['items'][:20]
+    return {'yt': yt, 'fb': fb}
 
 
 def view_for(data, brand=None):
@@ -153,6 +197,7 @@ def view_for(data, brand=None):
             'organic': keep(data['organic'], 1), 'videos': [v for v in data['videos'] if v['b'] == brand],
             'progress': [p for p in data['progress'] if p['b'] == brand],
             'comments': [c for c in data['comments'] if c['b'] == brand], 'balance': None,
+            'social': {p: {k: v for k, v in data['social'][p].items() if k == brand} for p in data['social']},
             'colors': data['colors'], 'emo': data['emo']}
 
 
@@ -165,7 +210,7 @@ def encrypt(obj, password):
 
 
 CACHE = os.path.join(ROOT, 'state', 'raw_cache.enc')
-RAW_FILES = ['ads.csv', 'organic.csv', 'videos.json', 'comments.json', 'meta.json']
+RAW_FILES = ['ads.csv', 'organic.csv', 'videos.json', 'comments.json', 'meta.json', 'social.json']
 
 
 def _key(pw, salt):

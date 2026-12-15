@@ -176,7 +176,11 @@ def restore_cache(pw):
     """Fill in any raw/ file that this run did not fetch from the encrypted cache of the last run."""
     if not os.path.exists(CACHE): return []
     blob = json.load(open(CACHE, encoding='utf-8'))
-    files = json.loads(AESGCM(_key(pw, base64.b64decode(blob['s']))).decrypt(base64.b64decode(blob['i']), base64.b64decode(blob['c']), None))
+    try:
+        files = json.loads(AESGCM(_key(pw, base64.b64decode(blob['s']))).decrypt(base64.b64decode(blob['i']), base64.b64decode(blob['c']), None))
+    except Exception:
+        print('cache could not be opened with this password (password changed?); skipping it')
+        return []
     os.makedirs(RAW, exist_ok=True); restored = []
     for name, text in files.items():
         p = os.path.join(RAW, name)

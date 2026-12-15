@@ -138,7 +138,7 @@ def main():
         cached = set()
         cp = os.path.join(ROOT, "state", "snap_index.json")
         if os.path.exists(cp): cached = set(json.load(open(cp)).get("slow", []))
-        want_slow = "--all" in a or now.hour in (9, 21) or not cached
+        want_slow = "--all" in a or now.hour in (9, 21) or not {c["name"] for c in slow} <= cached
         for c in fast + (slow if want_slow else []):
             print(json.dumps(c, ensure_ascii=False))
     elif a[0] == "save":
